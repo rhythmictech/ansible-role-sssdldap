@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Enable SSSD-based SSH public key lookup
+PubkeyAuthentication yes
+AuthorizedKeysCommand /usr/bin/sss_ssh_authorizedkeys
+AuthorizedKeysCommandUser root
