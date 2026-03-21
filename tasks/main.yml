@@ -1,95 +1,132 @@
----  
-- name: ensure sssd packages are installed
-  yum:
+---
+- name: Ensure sssd packages are installed
+  ansible.builtin.dnf:
     name:
       - sssd
       - oddjob-mkhomedir
-    state: installed
+    state: present
   tags: ['sssdldap']
 
-- name: configure pam to use sssd
-  shell:
-    cmd: /sbin/authconfig --update --enablefaillock --faillockargs="{{ sssdldap_faillock_args }}" --passalgo=sha512 --enablesssd --enablesssdauth --enablemkhomedir --passminlen={{ sssdldap_password_minlen }} --enablereqlower --enablerequpper --enablereqdigit --enablereqother --enableshadow
-    warn: no
-  changed_when: False
+- name: Configure PAM to use sssd via authselect
+  ansible.builtin.command:
+    cmd: authselect select sssd with-mkhomedir with-faillock with-sudo --force
+  changed_when: false
+  tags: ['sssdldap']
+
+- name: Configure faillock settings
+  ansible.builtin.lineinfile:
+    path: /etc/security/faillock.conf
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+  loop:
+    - regexp: '^#?\s*deny\s*='
+      line: "deny = {{ sssdldap_faillock_deny }}"
+    - regexp: '^#?\s*unlock_time\s*='
+      line: "unlock_time = {{ sssdldap_faillock_unlock_time }}"
+  tags: ['sssdldap']
+
+- name: Configure pwquality minimum password length
+  ansible.builtin.lineinfile:
+    path: /etc/security/pwquality.conf
+    regexp: '^#?\s*minlen\s*='
+    line: "minlen = {{ sssdldap_password_minlen }}"
   tags: ['sssdldap']
 
 # https://access.redhat.com/solutions/2794091
-- name: ensure password history file exists for CIS 5.3.3
-  file:
+- name: Ensure password history file exists for CIS 5.3.3
+  ansible.builtin.file:
     path: /etc/security/opasswd
     owner: root
     group: root
-    mode: 0600
+    mode: "0600"
     state: touch
     modification_time: preserve
     access_time: preserve
   tags: ['sssdldap']
 
 # https://access.redhat.com/solutions/2794091
-- name: configure password history for CIS 5.3.3
-  lineinfile:
-    path: /etc/pam.d/system-auth-ac
+- name: Configure password history for CIS 5.3.3
+  ansible.builtin.lineinfile:
+    path: /etc/pam.d/system-auth
     line: 'password    required      pam_pwhistory.so remember={{ sssdldap_password_history }} use_authtok'
     insertafter: '^password\s+requisite\s+pam_pwquality.so\s.*'
   tags: ['sssdldap']
 
-- name: restrict su access to wheel group for CIS 5.6
-  lineinfile:
+- name: Restrict su access to wheel group for CIS 5.6
+  ansible.builtin.lineinfile:
     path: /etc/pam.d/su
     regexp: '^auth\s+required\s+pam_wheel.so'
     line: 'auth            required        pam_wheel.so use_uid'
     insertafter: '^auth\s+sufficient\s+pam_rootok.so'
   tags: ['sssdldap']
 
-- name: ensure sssd.conf is setup
-  template:
+- name: Ensure sssd.conf is setup
+  ansible.builtin.template:
     src: etc.sssd.sssd.conf.j2
     dest: /etc/sssd/sssd.conf
     owner: root
     group: root
-    mode: 0600
+    mode: "0600"
   register: sssd_conf
   tags: ['sssdldap']
 
-- name: ensure sssd services are started and enabled
-  service: name="{{ item }}" state=started enabled=yes
-  with_items:
+- name: Ensure sssd services are started and enabled
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
     - sssd
     - oddjobd
   tags: ['sssdldap']
 
-- name: restart sssd
-  service: name=sssd state=restarted
+- name: Restart sssd
+  ansible.builtin.service:
+    name: sssd
+    state: restarted
   when: sssd_conf is changed
   tags: ['sssdldap']
 
-- name: ensure sshd_config is setup
-  template:
-    src: etc.ssh.sshd_config.j2
-    dest: /etc/ssh/sshd_config
+- name: Ensure sshd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
     owner: root
     group: root
-    mode: 0600
+    mode: "0700"
+  tags: ['sssdldap']
+
+- name: Configure sshd for SSSD public key lookup
+  ansible.builtin.template:
+    src: etc.ssh.sshd_config.d.sssdldap.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-sssdldap.conf
+    owner: root
+    group: root
+    mode: "0600"
   notify: restart sshd
   tags: ['sssdldap']
 
-- name: configure sudo to use sssd
-  lineinfile:
+- name: Configure sudo to use sssd
+  ansible.builtin.lineinfile:
     path: /etc/nsswitch.conf
     regexp: '^sudoers:.*$'
     line: "sudoers:    files sss"
   tags: ['sssdldap']
 
-- name: ensure the sudoers dir is configured
-  file: path=/etc/sudoers.d state=directory owner=root group=root mode=0750
+- name: Ensure the sudoers dir is configured
+  ansible.builtin.file:
+    path: /etc/sudoers.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
   tags: ['sssdldap']
 
-- name: ensure sudoers base config is in place
-  template:
+- name: Ensure sudoers base config is in place
+  ansible.builtin.template:
     src: etc.sudoers.j2
     dest: /etc/sudoers
     owner: root
     group: root
-    mode: 0440
+    mode: "0440"
   tags: ['sssdldap']
