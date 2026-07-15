@@ -1,4 +1,7 @@
 ---
+# Configures sshd for pubkey authentication via sssd
+sssdldap_configure_sshd: true
+
 # Faillock settings (CIS compliant defaults)
 ## For options see `man faillock.conf`
 sssdldap_faillock_deny: 5

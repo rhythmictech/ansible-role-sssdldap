@@ -1,0 +1,2 @@
+---
+centos7: "{{ ansible_distribution == 'CentOS' and ansible_distribution_major_version == '7' }}"
